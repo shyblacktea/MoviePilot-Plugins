@@ -286,6 +286,7 @@ class SubscriptionScanner:
                         sites=site_resolver.resolve_for_category(config, category),
                         episodes=stale_episodes,
                         username=str(getattr(subscribe, "username", "") or ""),
+                        total_episode=total_episode,
                     )
                 )
             else:

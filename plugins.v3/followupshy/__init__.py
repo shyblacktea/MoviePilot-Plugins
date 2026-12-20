@@ -1,5 +1,6 @@
 # 基础库
 import asyncio
+import re
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union
@@ -29,6 +30,141 @@ from app.sdk.media import MediaInfo, normalize_media_source
 from app.sdk.plugin import _PluginBase
 from app.sdk.services import ServiceConfigHelper
 
+try:  # 旧宿主没有结构化通知 SDK 时回退为纯文本发送
+    from app.sdk.notification import (
+        NotificationBlock,
+        NotificationContent,
+        NotificationField,
+        NotificationLink,
+        PluginNotificationSample,
+        PluginNotificationType,
+    )
+    _RICH_AVAILABLE = True
+except Exception:  # pragma: no cover - 旧宿主兼容
+    NotificationBlock = NotificationContent = NotificationField = NotificationLink = None
+    PluginNotificationSample = PluginNotificationType = None
+    _RICH_AVAILABLE = False
+
+NOTICE_FOLLOW_UP = "follow_up"
+_PLUGIN_SOURCE = "来源：续作跟进魔改版"
+
+
+def _rich_notification_kwargs(content: Any, notice_type: Optional[str] = None,
+                              template_vars: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """组装结构化正文与插件通知模板身份，旧宿主返回空字典。"""
+    if not _RICH_AVAILABLE or content is None:
+        return {}
+    kwargs: Dict[str, Any] = {"rich_content": content}
+    if notice_type:
+        kwargs["notice_type"] = notice_type
+        if template_vars:
+            kwargs["template_vars"] = template_vars
+    return kwargs
+
+
+def _simple_content(title: str, text: Optional[str] = None) -> Any:
+    """把标题和说明文本包装成最小结构化通知。"""
+    if not _RICH_AVAILABLE:
+        return None
+    blocks = [NotificationBlock(text=str(text))] if text else []
+    return NotificationContent(title=str(title or ""), blocks=blocks, footer=_PLUGIN_SOURCE)
+
+
+def _media_year(mediainfo: Any) -> str:
+    """读取媒体年份，兼容 year / release_date / title_year 三种来源。"""
+    year = getattr(mediainfo, "year", None)
+    if year:
+        return str(year)
+    release = str(getattr(mediainfo, "release_date", "") or "")
+    if release[:4].isdigit():
+        return release[:4]
+    match = re.search(r"\((\d{4})\)", str(getattr(mediainfo, "title_year", "") or ""))
+    return match.group(1) if match else ""
+
+
+def _tmdb_link(mediainfo: Any) -> Any:
+    """按媒体类型和 TMDB ID 生成外链，无有效 ID 时返回 None。"""
+    tmdb_id = getattr(mediainfo, "tmdb_id", None)
+    if not tmdb_id:
+        return None
+    mtype = getattr(mediainfo, "type", None)
+    kind = "movie" if getattr(mtype, "value", mtype) == MediaType.MOVIE.value else "tv"
+    try:
+        return NotificationLink(label=f"TMDB:{tmdb_id}", url=f"https://www.themoviedb.org/{kind}/{tmdb_id}")
+    except Exception:
+        return None
+
+
+def build_follow_up_content(mediainfo: Any, title: str, prompt: Optional[str] = None,
+                            extra_fields: Optional[List[tuple]] = None) -> Any:
+    """构建续作发现提醒的结构化通知：媒体字段 + 提示段落 + TMDB 链接。"""
+    if not _RICH_AVAILABLE:
+        return None
+    fields: List[Any] = []
+    mtype = getattr(mediainfo, "type", None)
+    mtype_value = getattr(mtype, "value", mtype)
+    if mtype_value:
+        fields.append(NotificationField("类型", str(mtype_value)))
+    year = _media_year(mediainfo)
+    if year:
+        fields.append(NotificationField("年份", year))
+    score = getattr(mediainfo, "vote_average", None)
+    if score:
+        try:
+            fields.append(NotificationField("评分", f"{float(score):.1f}"))
+        except (TypeError, ValueError):
+            pass
+    for item in extra_fields or []:
+        if not item or len(item) < 2:
+            continue
+        label, value = item[0], item[1]
+        full_width = bool(item[2]) if len(item) > 2 else False
+        if value in (None, ""):
+            continue
+        fields.append(NotificationField(str(label), str(value), full_width=full_width))
+    link = _tmdb_link(mediainfo)
+    blocks = [NotificationBlock(text=str(prompt))] if prompt else []
+    return NotificationContent(
+        title=str(title or ""),
+        fields=fields,
+        links=[link] if link is not None else [],
+        blocks=blocks,
+        footer=_PLUGIN_SOURCE,
+    )
+
+
+def build_notification_types() -> List[Any]:
+    """声明续作提醒通知类型与预览样本，供宿主通知模板设置页展示。"""
+    if not _RICH_AVAILABLE:
+        return []
+    content = NotificationContent(
+        title="🆕 示例剧集 (2026) S02E03 即将播出",
+        fields=[
+            NotificationField("类型", "电视剧"),
+            NotificationField("年份", "2026"),
+            NotificationField("评分", "8.4"),
+            NotificationField("季集", "S02E03"),
+            NotificationField("播出日期", "2026-12-25"),
+            NotificationField("标题", "示例剧集标题", full_width=True),
+        ],
+        links=[NotificationLink(label="TMDB:12345", url="https://www.themoviedb.org/tv/12345")],
+        blocks=[NotificationBlock(text="👉 是否订阅该系列的最新作品？")],
+        footer=_PLUGIN_SOURCE,
+    )
+    return [
+        PluginNotificationType(
+            type=NOTICE_FOLLOW_UP,
+            name="续作发现提醒",
+            description="发现系列续作或新集即将播出时发送订阅确认通知。",
+            sample=PluginNotificationSample(
+                title="🆕 示例剧集 (2026) S02E03 即将播出",
+                text="🎬 标题：示例剧集标题\n📅 播出日期：2026-12-25\n👉 是否订阅该系列的最新作品？",
+                content=content,
+                variables={"title": "示例剧集", "year": "2026", "season": 2, "episode": 3},
+            ),
+        ),
+    ]
+
 
 class FollowUpShyConfig(BaseModel):
     """续作跟进插件配置"""
@@ -56,7 +192,7 @@ class FollowUpShy(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/shyblacktea/MoviePilot-Plugins/main/icons/notifytogroupshy.png"
     # 插件版本
-    plugin_version = "0.0.6"
+    plugin_version = "0.0.7"
     # 插件作者
     plugin_author = "Attente,shyblacktea"
     # 作者主页
@@ -275,6 +411,10 @@ class FollowUpShy(_PluginBase):
     def get_api(self):
         pass
 
+    def get_notification_types(self) -> List[Any]:
+        """声明续作提醒通知类型，供宿主通知模板设置页展示与预览。"""
+        return build_notification_types()
+
     def get_command(self):
         return [
             {
@@ -303,16 +443,19 @@ class FollowUpShy(_PluginBase):
 
         self.post_message(channel=event_data.get("channel"),
                           title=f"【续作跟进】开始执行 ...",
-                          userid=event_data.get("user"))
+                          userid=event_data.get("user"),
+                          **_rich_notification_kwargs(_simple_content("【续作跟进】开始执行 ...")))
         # 执行任务
         try:
             future = self.schedule_once()
             future.result() # 等待任务完成
-            result_msg = {"title": "【续作跟进】执行完成"}
+            result_msg = {"title": "【续作跟进】执行完成",
+                          **_rich_notification_kwargs(_simple_content("【续作跟进】执行完成"))}
         except Exception as e:
             logger.error(f"执行续作跟进任务出错: {str(e)}")
             result_msg = {"title": "【续作跟进】执行失败",
-                        "text": f"错误信息: {str(e)}"}
+                          "text": f"错误信息: {str(e)}",
+                          **_rich_notification_kwargs(_simple_content("【续作跟进】执行失败", f"错误信息: {str(e)}"))}
 
         # 发送消息
         self.post_message(channel=event_data.get("channel"),
@@ -462,13 +605,24 @@ class FollowUpShy(_PluginBase):
         episode_number_str = f"E{episode_number:02d}"
 
         msg_title = f"🆕 {mediainfo.title_year} {season_number_str}{episode_number_str} 即将播出"
+        prompt = "👉 是否订阅该系列的最新作品？"
         msg_text = (
             f"🎬 标题：{next_episode['name'] or '暂无标题'}\n"
             f"📅 播出日期：{air_date[:10]}\n"
-            f"👉 是否订阅该系列的最新作品？\n"
+            f"{prompt}\n"
         )
 
-        self._send_menu_message(mediainfo, msg_title, msg_text)
+        self._send_menu_message(
+            mediainfo,
+            msg_title,
+            msg_text,
+            prompt=prompt,
+            extra_fields=[
+                ("季集", f"{season_number_str}{episode_number_str}"),
+                ("播出日期", air_date[:10]),
+                ("标题", next_episode['name'] or "暂无标题", True),
+            ],
+        )
 
     def collection_follow_up(self, collections: dict[str, dict], ignore: set[tuple]):
         from app.chain.tmdb import TmdbChain
@@ -529,14 +683,25 @@ class FollowUpShy(_PluginBase):
                 continue
 
             msg_title = f"🆕 {followinfo.get('name')} 有新的电影即将上线！"
+            prompt = "👉 是否订阅该系列的最新作品？"
             msg_text = (
                 f"🎬 最新电影：{latest_part.title_year}\n"
                 f"{msg}\n"
                 f"📅 日期：{next_air_date[:10]}\n\n"
-                f"👉 是否订阅该系列的最新作品？"
+                f"{prompt}"
                 )
 
-            self._send_menu_message(latest_part, msg_title, msg_text)
+            self._send_menu_message(
+                latest_part,
+                msg_title,
+                msg_text,
+                prompt=prompt,
+                extra_fields=[
+                    ("日期", next_air_date[:10]),
+                    ("最新电影", latest_part.title_year, True),
+                    ("发行信息", msg, True),
+                ],
+            )
 
     def _get_collection_id(self, mediainfo: MediaInfo) -> tuple[Optional[int], Optional[str]]:
         """获取媒体的合集ID"""
@@ -631,7 +796,8 @@ class FollowUpShy(_PluginBase):
             handler(event_data.get("channel"), event_data.get("source"), event_data.get("userid"),
                     event_data.get("original_message_id"), event_data.get("original_chat_id"), _key)
 
-    def _send_menu_message(self, mediainfo: MediaInfo, title: str, text: str):
+    def _send_menu_message(self, mediainfo: MediaInfo, title: str, text: str,
+                           prompt: Optional[str] = None, extra_fields: Optional[List[tuple]] = None):
         """
         发送主菜单
         """
@@ -640,7 +806,24 @@ class FollowUpShy(_PluginBase):
             {"text": "📼 追加订阅", "callback_data": f"[PLUGIN]{self.__class__.__name__}|add|{_key}"},
             {"text": "💤 不再提醒", "callback_data": f"[PLUGIN]{self.__class__.__name__}|ignore|{_key}"}
         ]]
-        self.post_message(title=title, text=text, mtype=NotificationType.Plugin, buttons=buttons)
+        content = build_follow_up_content(mediainfo, title, prompt=prompt, extra_fields=extra_fields)
+        next_episode = getattr(mediainfo, "next_episode_to_air", None) or {}
+        self.post_message(
+            title=title,
+            text=text,
+            mtype=NotificationType.Plugin,
+            buttons=buttons,
+            **_rich_notification_kwargs(
+                content,
+                notice_type=NOTICE_FOLLOW_UP,
+                template_vars={
+                    "title": str(getattr(mediainfo, "title", "") or ""),
+                    "year": _media_year(mediainfo),
+                    "season": int(next_episode.get("season_number") or 0),
+                    "episode": int(next_episode.get("episode_number") or 0),
+                },
+            ),
+        )
         self.save_data(_key, self.clean_media_info(mediainfo))
 
     def _prepare_subscribe_payload(self, data: dict) -> dict:
@@ -692,7 +875,8 @@ class FollowUpShy(_PluginBase):
                 {"text": "💤 忽略", "callback_data": f"[PLUGIN]{self.__class__.__name__}|ignore|{_key}"}
             ]]
         self.post_message(channel=channel, title="添加订阅失败", text=f"原因: {msg}", userid=userid, buttons=buttons,
-                          original_message_id=original_message_id, original_chat_id=original_chat_id)
+                          original_message_id=original_message_id, original_chat_id=original_chat_id,
+                          **_rich_notification_kwargs(_simple_content("添加订阅失败", f"原因: {msg}")))
 
     def _handle_ignore(self, channel, source, userid, original_message_id, original_chat_id, _key):
 
@@ -700,13 +884,15 @@ class FollowUpShy(_PluginBase):
         self.del_data(_key)
         self.update_ignore_keys(_key)
 
+        title = f"已忽略订阅 {data.get('title')} ({data.get('year')})" if data and data.get('title') else f"已忽略订阅 {_key}"
         self.post_message(
             channel=channel,
             source=source,
-            title=f"已忽略订阅 {data.get('title')} ({data.get('year')})" if data and data.get('title') else f"已忽略订阅 {_key}",
+            title=title,
             userid=userid,
             original_message_id=original_message_id,
-            original_chat_id=original_chat_id
+            original_chat_id=original_chat_id,
+            **_rich_notification_kwargs(_simple_content(title)),
         )
 
     def get_media_server_items(self, exclude: set[tuple] = set()) -> set[tuple[str, int]]:

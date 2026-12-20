@@ -8,8 +8,9 @@ def test_v3_identity_fields_are_used():
     assert "class FollowUpShy" in text
     assert "plugin_config_prefix = \"followupshy_\"" in text
     assert "sub.media_id" in text
+    assert "sub.media_source" in text
     assert "item.media_id" in text
-    assert "SubscribeHistory.media_id" in text
+    assert "normalize_media_source" in text
     assert ".tmdbid" not in text
     assert "item.tmdb_id" not in text
 
@@ -24,7 +25,7 @@ def test_follow_up_skips_already_subscribed_sequels():
 
 def test_clean_media_info_and_prepare_payload_no_legacy_fields():
     text = SOURCE.read_text()
-    assert 'plugin_version = "0.0.3"' in text
+    assert 'plugin_version = "0.0.7"' in text
     assert "def _prepare_subscribe_payload" in text
     assert '"tmdbid": mediainfo.tmdb_id' not in text
     assert '"doubanid": mediainfo.douban_id' not in text

@@ -5,7 +5,7 @@
 > 站点已于 2026-10 下线签到页（`attendance.php` 返回 404），本插件自 `v0.0.9` 起**移除全部签到功能**，只保留过盾与 Cookie 维护。
 
 - 插件 ID：`AudiencesKeeper`
-- 当前版本：`0.0.13`
+- 当前版本：`0.0.15`
 - 插件目录：`plugins.v3/audienceskeeper/`
 - 适用版本：MoviePilot V3（`>=3.0.0`）
 - 作者：`shyblacktea`
@@ -27,7 +27,7 @@
   - 定时成功保持静默，手动执行返回结果；
   - 失败通知支持一键「🔕 今天不再通知」，点击后当日后续重试失败原地静默，次日自动恢复。
 - **记录面板平滑滚动与异步清空**：表格固定高度（320px）与吸顶表头，可在卡片内自由纵向滚动；清空记录采用 MoviePilot 原生异步事件，点击不跳转页面。
-- **Turnstile 三策略求解**：iframe 复选框点击 → 真实鼠标坐标点击 → 组件容器点击，最长等待 60 秒。
+- **Turnstile 轮询**：列表页挑战最多等待 45 秒，搜索提交后的挑战最多等待 35 秒；等待自动验证，并在需要时有界点击。搜索框中的懒加载验证也会单独等待与核验。高风险出口仍可能失败，不能保证绕过所有挑战。
 
 ## 配置说明
 
@@ -54,11 +54,23 @@
 
 ## 发布信息
 
-- Tag：`AudiencesKeeper_v0.0.13`
-- 资产：`audienceskeeper_v0.0.13.zip`
-- [下载当前发布包](https://github.com/shyblacktea/MoviePilot-Plugins/releases/download/AudiencesKeeper_v0.0.13/audienceskeeper_v0.0.13.zip)
+- Tag：`AudiencesKeeper_v0.0.15`
+- 资产：`audienceskeeper_v0.0.15.zip`
+- [当前版本发布页](https://github.com/shyblacktea/MoviePilot-Plugins/releases/tag/AudiencesKeeper_v0.0.15)
 
 ## 版本记录
+
+### v0.0.15
+
+- 通知改用富文本：过盾结果与交互提示使用宿主结构化通知（状态、详情、时间字段表与说明段落）。
+- 可在 MoviePilot 通知模板中自定义样式；不支持富文本的渠道与消息历史继续使用原纯文本。
+
+### v0.0.14
+
+- 保留 MoviePilot 同网络内置 CloakBrowser，不新增外部过盾服务。
+- 补齐中文挑战标题与挑战元素识别，列表页与搜索提交后分别轮询等待验证。
+- 放行 Cloudflare 挑战资源；搜索表单等待期间允许主动点击，适当放宽交互超时。
+- 优先使用宿主浏览器队列边界；只有列表和搜索业务校验通过才更新 Cookie。
 
 ### v0.0.13
 

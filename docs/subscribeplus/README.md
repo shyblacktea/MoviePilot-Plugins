@@ -3,7 +3,7 @@
 `SubscribePlus` 用于检测电视剧订阅：按订阅目标集数与媒体库/整理历史实际已下载集数计算缺集，插件会优先复用 MoviePilot 原生订阅搜索结果，并分析原因是暂无资源、识别问题，还是订阅规则没有命中。
 
 - 插件 ID：`SubscribePlus`
-- 当前版本：`1.1.14`
+- 当前版本：`1.1.17`
 - 插件目录：`plugins.v3/subscribeplus/`
 - 适用版本：MoviePilot V3（`>=3.0.0`）
 - 作者：`shyblacktea`
@@ -117,6 +117,12 @@ Telegram 保留 `/ci 媒体文件名` 作为自定义识别词交互入口。
 - Telegram、站点和下载器凭据属于敏感配置，不应写入日志或提交到仓库。
 
 ## 版本记录
+
+### v1.1.17
+
+- 候选季集识别支持分季换算：番剧被 TMDB 合并成一季时，按分季口径把片源里的绝对集号换算成订阅目标季集。
+- 通知改用富文本：扫描汇总、单部缺失详情与交互消息使用宿主结构化通知（统计字段表、分节条目、候选资源分页、TMDB 链接）。
+- 可在 MoviePilot 通知模板中按「扫描结果汇总」「单部缺失详情」两类自定义样式；不支持富文本的渠道与消息历史继续使用原纯文本。
 
 ### v1.1.14
 
@@ -388,10 +394,10 @@ Telegram 保留 `/ci 媒体文件名` 作为自定义识别词交互入口。
 
 - 插件 ID：`SubscribePlus`
 - 插件目录：`subscribeplus`
-- 当前版本：`1.1.14`
-- Release tag：`SubscribePlus_v1.1.12`
-- Release 资产：`subscribeplus_v1.1.12.zip`
-- [下载发布版本](https://github.com/shyblacktea/MoviePilot-Plugins/releases/tag/SubscribePlus_v1.1.12)
+- 当前版本：`1.1.17`
+- Release tag：`SubscribePlus_v1.1.17`
+- Release 资产：`subscribeplus_v1.1.17.zip`
+- [下载发布版本](https://github.com/shyblacktea/MoviePilot-Plugins/releases/tag/SubscribePlus_v1.1.17)
 - 适用版本：MoviePilot V3（`>=3.0.0`）
 
 ## 致谢

@@ -606,6 +606,43 @@ def _clean_summary_message(msg: Any) -> str:
     return cleaned or "待复核"
 
 
+def scan_summary_item_view(item: Dict[str, Any]) -> Dict[str, str]:
+    """提取扫描汇总单条目的展示字段，供纯文本与富文本共用。
+
+    :param item: 单条扫描诊断项
+    :return: 标题、季号文本、缺失集数、候选覆盖与说明
+    """
+    title = _short_title(str(item.get("title") or "未命名"), limit=48)
+    season = int(item.get("season") or 0)
+    episodes = item.get("episodes") or []
+    episode_text = "/".join(
+        f"E{int(episode.get('episode') or 0):02d}"
+        for episode in episodes[:5]
+        if int(episode.get("episode") or 0)
+    )
+    season_text = f" S{season:02d}" if season else ""
+    if len(episodes) > 5:
+        episode_text += f" 等，共 {len(episodes)} 集"
+    covered = set()
+    targets = {int(ep.get("episode") or 0) for ep in episodes}
+    for candidate in item.get("candidates") or []:
+        if int(candidate.get("season") or season) != season:
+            continue
+        values = candidate.get("episodes") or [candidate.get("episode") or 0]
+        covered.update(int(ep) for ep in values if int(ep or 0) in targets)
+    coverage = "/".join(f"E{ep:02d}" for ep in sorted(covered)[:10]) or "未确认"
+    if len(covered) > 10:
+        coverage += f" 等，共 {len(covered)} 集"
+    raw_msg = item.get("message") or item.get("reason") or "待复核"
+    return {
+        "title": title,
+        "season_text": season_text,
+        "episodes": episode_text or "未知",
+        "coverage": coverage,
+        "reason": _clean_summary_message(raw_msg),
+    }
+
+
 def render_scan_summary_text(items: List[Dict[str, Any]], scan_stats: Optional[Dict[str, Any]] = None) -> str:
     """渲染扫描完成后的可处理项目汇总文本。
 
@@ -624,35 +661,11 @@ def render_scan_summary_text(items: List[Dict[str, Any]], scan_stats: Optional[D
 
     rows = [header]
     for index, item in enumerate(items or [], start=1):
-        title = _short_title(str(item.get("title") or "未命名"), limit=48)
-        season = int(item.get("season") or 0)
-        episodes = item.get("episodes") or []
-        episode_text = "/".join(
-            f"E{int(episode.get('episode') or 0):02d}"
-            for episode in episodes[:5]
-            if int(episode.get("episode") or 0)
-        )
-        season_text = f" S{season:02d}" if season else ""
-        if len(episodes) > 5:
-            episode_text += f" 等，共 {len(episodes)} 集"
-        covered = set()
-        targets = {int(ep.get("episode") or 0) for ep in episodes}
-        for candidate in item.get("candidates") or []:
-            if int(candidate.get("season") or season) != season:
-                continue
-            values = candidate.get("episodes") or [candidate.get("episode") or 0]
-            covered.update(int(ep) for ep in values if int(ep or 0) in targets)
-        coverage = "/".join(f"E{ep:02d}" for ep in sorted(covered)[:10]) or "未确认"
-        if len(covered) > 10:
-            coverage += f" 等，共 {len(covered)} 集"
-
-        raw_msg = item.get("message") or item.get("reason") or "待复核"
-        clean_msg = _clean_summary_message(raw_msg)
-
-        rows.append(f"\n{index}. {title}{season_text}")
-        rows.append(f"• 缺失集数: {episode_text or '未知'}")
-        rows.append(f"• 候选覆盖: {coverage}")
-        rows.append(f"• 说明: {clean_msg}")
+        view = scan_summary_item_view(item)
+        rows.append(f"\n{index}. {view['title']}{view['season_text']}")
+        rows.append(f"• 缺失集数: {view['episodes']}")
+        rows.append(f"• 候选覆盖: {view['coverage']}")
+        rows.append(f"• 说明: {view['reason']}")
 
     rows.append("\n请选择编号查看详情，或点击“关闭”删除本次扫描提示。")
     return "\n".join(rows)

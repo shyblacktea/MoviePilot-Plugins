@@ -193,9 +193,15 @@ def _matches_target_episode(item: Dict[str, Any], season: int, target_episodes: 
 
 
 def classify_results(
-    results: List[Dict[str, Any]], season: int, episode: int | Iterable[int], include_pattern: str
+    results: List[Dict[str, Any]],
+    season: int,
+    episode: int | Iterable[int],
+    include_pattern: str,
+    remap: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
 ) -> DiagnosisResult:
     normalized = [normalize_search_result(item) for item in results]
+    if remap is not None:
+        normalized = [remap(item) for item in normalized]
     target_episodes = _target_episode_set(episode)
     season_hits = [
         item for item in normalized
@@ -236,8 +242,13 @@ def classify_results(
 
 
 class TorrentDiagnoser:
-    def __init__(self, search_torrents: Callable[[DiagnosisInput], List[Dict[str, Any]]]):
+    def __init__(
+        self,
+        search_torrents: Callable[[DiagnosisInput], List[Dict[str, Any]]],
+        remap_factory: Optional[Callable[[DiagnosisInput], Callable[[Dict[str, Any]], Dict[str, Any]]]] = None,
+    ):
         self.search_torrents = search_torrents
+        self.remap_factory = remap_factory
 
     def diagnose(self, item: DiagnosisInput) -> DiagnosisItem:
         try:
@@ -259,7 +270,8 @@ class TorrentDiagnoser:
             )
 
         target_episodes = [episode.episode for episode in item.episodes]
-        diagnosis = classify_results(raw_results, item.season, target_episodes, item.include)
+        remap = self.remap_factory(item) if self.remap_factory else None
+        diagnosis = classify_results(raw_results, item.season, target_episodes, item.include, remap=remap)
         return DiagnosisItem(
             subscribe_id=item.subscribe_id,
             title=item.title,

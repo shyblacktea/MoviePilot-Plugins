@@ -53,6 +53,42 @@ def test_ceiling_zero_when_nothing_of_split_season_aired():
     assert aired.ceiling_from_merged_season(40, 48) == 0
 
 
+
+def test_map_merged_episode_converts_absolute_number():
+    """药屋 S01E53（合并季绝对集号）应换算成订阅要的 S03E05。"""
+    aired = load_aired()
+    season, episode = aired.map_merged_episode(
+        1, 53, target_season=3, preceding=48, target_total=12, merged_season=1
+    )
+    assert (season, episode) == (3, 5)
+
+
+def test_map_merged_episode_keeps_out_of_range_and_other_seasons():
+    aired = load_aired()
+    # 超出本分季范围的集号保持原样
+    assert aired.map_merged_episode(
+        1, 61, target_season=3, preceding=48, target_total=12, merged_season=1
+    ) == (1, 61)
+    # 已经是目标季的候选不受影响
+    assert aired.map_merged_episode(
+        3, 5, target_season=3, preceding=48, target_total=12, merged_season=1
+    ) == (3, 5)
+
+
+def test_map_merged_episode_without_split_data_is_noop():
+    aired = load_aired()
+    assert aired.map_merged_episode(
+        1, 5, target_season=3, preceding=0, target_total=12, merged_season=1
+    ) == (1, 5)
+
+def test_map_merged_episode_handles_patched_season_with_absolute_episode():
+    """季号已被分季修正成 S03，但集号还是绝对集号 53 时也要换算成 E05。"""
+    aired = load_aired()
+    assert aired.map_merged_episode(
+        3, 53, target_season=3, preceding=48, target_total=12, merged_season=1
+    ) == (3, 5)
+
+
 if __name__ == "__main__":
     for name, func in sorted(globals().items()):
         if name.startswith("test_") and callable(func):

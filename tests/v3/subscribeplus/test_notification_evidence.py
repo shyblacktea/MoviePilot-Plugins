@@ -98,7 +98,7 @@ def test_other_site_result_is_unconfirmed_not_absence():
         instance._build_subscription_site_progress = lambda *_: []
         original = plugin.TorrentDiagnoser
         try:
-            plugin.TorrentDiagnoser = lambda *_: SimpleNamespace(diagnose=lambda _: result)
+            plugin.TorrentDiagnoser = lambda *_, **__: SimpleNamespace(diagnose=lambda _: result)
             instance._search_torrents = lambda *_: []
             actual = instance._diagnose_other_sites_when_subscription_scope_missing(item, {}, SimpleNamespace(sites=["12"]))
             assert actual.reason == "search_unconfirmed"

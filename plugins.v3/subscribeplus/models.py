@@ -145,6 +145,8 @@ class DiagnosisInput:
     sites: List[str] = field(default_factory=list)
     episodes: List[StaleEpisode] = field(default_factory=list)
     username: str = ""
+    # 订阅声明的总集数，供「合并季 -> 分季」的候选集号换算使用
+    total_episode: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)

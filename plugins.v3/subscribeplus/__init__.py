@@ -73,6 +73,7 @@ except Exception:  # pragma: no cover - lets local unit tests import this packag
 from .aired import (
     aired_max_and_count,
     ceiling_from_merged_season,
+    map_merged_episode,
     preceding_episode_count,
 )
 from .diagnosis import TorrentDiagnoser, normalize_search_result
@@ -103,6 +104,15 @@ from .models import (
     StaleEpisode,
     normalize_identity,
     subscribe_identity,
+)
+from .notifications import (
+    NOTICE_SCAN_SUMMARY,
+    NOTICE_SHOW_DETAIL,
+    build_item_content,
+    build_notification_types,
+    build_scan_summary_content,
+    build_simple_content,
+    rich_notification_kwargs,
 )
 from .romaji import select_romaji_aliases, should_try_romaji_fallback
 from .rules import (
@@ -167,7 +177,7 @@ class SubscribePlus(_PluginBase):
     plugin_name = "订阅下载增强"
     plugin_desc = "按订阅目标集数检测电视剧缺集，并分析 PT 资源、识别和订阅规则原因。（小k自用版）"
     plugin_icon = "https://raw.githubusercontent.com/shyblacktea/MoviePilot-Plugins/main/icons/subscribeplus.png"
-    plugin_version = "1.1.16"
+    plugin_version = "1.1.17"
     plugin_author = "shyblacktea"
     author_url = "https://github.com/shyblacktea"
     plugin_config_prefix = "subscribeplus_"
@@ -213,13 +223,14 @@ class SubscribePlus(_PluginBase):
             load_downloaded_episodes=self._load_downloaded_episodes,
             aired_episode_ceiling=self._aired_episode_ceiling,
         )
-        self._diagnoser = TorrentDiagnoser(self._search_torrents)
+        self._diagnoser = TorrentDiagnoser(self._search_torrents, remap_factory=self._candidate_remap_factory)
         self._download_service = None
         self._search_service = None
         self._download_contexts = {}
         self._category_cache = {}
         self._aired_ceiling_cache = {}
         self._split_counts_cache = {}
+        self._merged_season_cache = {}
         self._custom_release_groups_cache = []
 
     def get_state(self) -> bool:
@@ -313,11 +324,21 @@ class SubscribePlus(_PluginBase):
     def get_form(self) -> Tuple[Optional[List[dict]], Dict[str, Any]]:
         return None, self._plugin_config.to_dict()
 
+    def get_notification_types(self) -> List[Any]:
+        """声明扫描汇总与单部详情两类通知，供宿主通知模板设置页展示与预览。"""
+        return build_notification_types()
+
     def notify_test_api(self) -> Dict[str, Any]:
         """按当前默认通知目标发送一条测试 Telegram 消息。"""
         self._post_message_to_targets(
             self._default_notify_userids(),
-            {"title": "SubscribePlus 测试通知", "text": "SubscribePlus Telegram 通知链路测试成功。"},
+            {
+                "title": "SubscribePlus 测试通知",
+                "text": "SubscribePlus Telegram 通知链路测试成功。",
+                **rich_notification_kwargs(
+                    build_simple_content("SubscribePlus 测试通知", "SubscribePlus Telegram 通知链路测试成功。")
+                ),
+            },
         )
         return {"success": True, "message": "测试通知已发送"}
 
@@ -1556,7 +1577,7 @@ class SubscribePlus(_PluginBase):
             self._context_to_candidate(context, scoped_item)
             for context in (mp_search.get("matched_contexts") or [])
         ]
-        matched_diagnosis = TorrentDiagnoser(lambda _item: matched_candidates).diagnose(scoped_item)
+        matched_diagnosis = TorrentDiagnoser(lambda _item: matched_candidates, remap_factory=self._candidate_remap_factory).diagnose(scoped_item)
         if matched_diagnosis.candidates:
             if mp_search.get("romaji_keyword"):
                 matched_diagnosis.reason = "romaji_keyword_found"
@@ -1580,7 +1601,7 @@ class SubscribePlus(_PluginBase):
             if candidate.get("title") and not candidate.get("recognized"):
                 candidate["recognized"] = True
         diagnostic_item = replace(scoped_item, include="")
-        diagnostic_result = TorrentDiagnoser(lambda _item: diagnostic_candidates).diagnose(diagnostic_item)
+        diagnostic_result = TorrentDiagnoser(lambda _item: diagnostic_candidates, remap_factory=self._candidate_remap_factory).diagnose(diagnostic_item)
         if diagnostic_result.candidates:
             diagnostic_result.reason = "rule_blocked"
             diagnostic_result.message = "MP 订阅搜索结果中存在季集正确资源，但被订阅规则或过滤条件拦截"
@@ -1693,7 +1714,7 @@ class SubscribePlus(_PluginBase):
             return None
 
         scoped_item = replace(item, sites=other_sites)
-        result = TorrentDiagnoser(self._search_torrents).diagnose(scoped_item)
+        result = TorrentDiagnoser(self._search_torrents, remap_factory=self._candidate_remap_factory).diagnose(scoped_item)
         if not result.candidates:
             return None
 
@@ -1794,7 +1815,7 @@ class SubscribePlus(_PluginBase):
             episodes=episodes,
             username=str(getattr(subscribe, "username", "") or ""),
         )
-        result = TorrentDiagnoser(self._search_torrents).diagnose(item).to_dict()
+        result = TorrentDiagnoser(self._search_torrents, remap_factory=self._candidate_remap_factory).diagnose(item).to_dict()
         result["source"] = "plugin_pt_scope"
         result["sites"] = sites
         result["site_names"] = resolver.names_for(sites)
@@ -1836,12 +1857,22 @@ class SubscribePlus(_PluginBase):
         :param userids: Telegram 通知目标列表
         """
         summary_token = self._save_scan_summary(items)
+        stats = scan_stats or {}
         message_kwargs = {
             "mtype": NotificationType.Plugin if NotificationType else None,
             "title": "订阅下载增强：扫描结果",
             "text": render_scan_summary_text(items, scan_stats=scan_stats),
             "buttons": build_scan_summary_menu(summary_token, len(items)),
             "save_history": False,
+            **rich_notification_kwargs(
+                build_scan_summary_content(items, scan_stats=scan_stats),
+                notice_type=NOTICE_SCAN_SUMMARY,
+                template_vars={
+                    "total": stats.get("total"),
+                    "paused": stats.get("paused"),
+                    "count": len(items or []),
+                },
+            ),
         }
         try:
             self._post_message_to_targets(userids, message_kwargs)
@@ -1855,6 +1886,20 @@ class SubscribePlus(_PluginBase):
         else:
             title = str(item or "").strip()
         return f"订阅下载增强：{title}" if title else "订阅下载增强"
+
+    @staticmethod
+    def _item_rich_kwargs(item: Dict[str, Any], candidate_page: int = 0) -> Dict[str, Any]:
+        """构造单部详情通知的结构化正文与模板变量。"""
+        return rich_notification_kwargs(
+            build_item_content(item, candidate_page=candidate_page),
+            notice_type=NOTICE_SHOW_DETAIL,
+            template_vars={
+                "title": str(item.get("title") or ""),
+                "season": int(item.get("season") or 0),
+                "episode_count": len(item.get("episodes") or []),
+                "candidate_count": len(item.get("candidates") or []),
+            },
+        )
 
     def _notify_next_queued_show(self):
         store = self._ensure_store()
@@ -1880,6 +1925,7 @@ class SubscribePlus(_PluginBase):
                         notification_suppression_days=self._plugin_config.notification_suppression_days,
                     ),
                     "save_history": False,
+                    **self._item_rich_kwargs(item),
                 }
                 self._post_message_to_targets(
                     self._resolve_notify_userids(item),
@@ -2101,6 +2147,10 @@ class SubscribePlus(_PluginBase):
 
     def _post_callback_message(self, event_data: Dict[str, Any], **kwargs):
         kwargs.update(self._callback_post_kwargs(event_data))
+        if "rich_content" not in kwargs and kwargs.get("title"):
+            kwargs.update(
+                rich_notification_kwargs(build_simple_content(kwargs.get("title"), kwargs.get("text")))
+            )
         self.post_message(**kwargs)
 
     def _handle_callback(self, action: str, event_data: Dict[str, Any]):
@@ -2147,6 +2197,11 @@ class SubscribePlus(_PluginBase):
                 text=render_scan_summary_text(items),
                 buttons=build_scan_summary_menu(summary_token, len(items)),
                 save_history=False,
+                **rich_notification_kwargs(
+                    build_scan_summary_content(items),
+                    notice_type=NOTICE_SCAN_SUMMARY,
+                    template_vars={"total": None, "paused": None, "count": len(items)},
+                ),
             )
             return
 
@@ -2172,6 +2227,7 @@ class SubscribePlus(_PluginBase):
                     summary_token=token,
                 ),
                 save_history=False,
+                **self._item_rich_kwargs(diagnosis),
             )
             return
 
@@ -2210,6 +2266,7 @@ class SubscribePlus(_PluginBase):
                     summary_token=state.get("summary_token") or "",
                 ),
                 save_history=False,
+                **self._item_rich_kwargs(diagnosis),
             )
             return
         if op.startswith("cand"):
@@ -2229,6 +2286,7 @@ class SubscribePlus(_PluginBase):
                     summary_token=state.get("summary_token") or "",
                 ),
                 save_history=False,
+                **self._item_rich_kwargs(diagnosis, candidate_page=page),
             )
             return
         if op.startswith("rpage"):
@@ -2421,6 +2479,7 @@ class SubscribePlus(_PluginBase):
                     summary_token=state.get("summary_token") or "",
                 ),
                 save_history=False,
+                **self._item_rich_kwargs(diagnosis),
             )
             return
         if op.startswith("pick"):
@@ -2638,6 +2697,7 @@ class SubscribePlus(_PluginBase):
                     summary_token=state.get("summary_token") or "",
                 ),
                 save_history=False,
+                **self._item_rich_kwargs(diagnosis),
             )
 
     def _rule_preview(self, payload: Dict[str, Any], source: str) -> Dict[str, Any]:
@@ -5058,6 +5118,90 @@ class SubscribePlus(_PluginBase):
         return counts
 
     @staticmethod
+    def _remap_episodes(values: Any, mapper: Callable[[int], Tuple[int, int]]) -> List[int]:
+        """把候选的集号列表按分季口径整体换算。"""
+        mapped: List[int] = []
+        for value in values or []:
+            number = safe_int(value, 0)
+            if number <= 0:
+                continue
+            _, relative = mapper(number)
+            if relative > 0:
+                mapped.append(relative)
+        return mapped
+
+    def _candidate_remap_factory(self, item: Any) -> Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]:
+        """候选季集的分季换算：S01E53 这类合并季编号换算成订阅的 S03E05。
+
+        CureTMDb 分季修正下，TMDB 只有合并季（如 S01 共 60 集），片源仍按合并季的绝对集号发种。
+        插件的候选识别是纯正则，若不换算会把整条资源判成「不是本季」丢掉。
+        """
+        target_season = safe_int(getattr(item, "season", 0), 0)
+        target_total = safe_int(getattr(item, "total_episode", 0), 0)
+        source = str(getattr(item, "media_source", "") or "").strip().lower()
+        media_id = str(getattr(item, "media_id", "") or "").strip()
+        if target_season <= 1 or target_total <= 0:
+            return None
+        if source not in {"themoviedb", "tmdb"} or not media_id.isdigit():
+            return None
+        counts = self._split_season_counts(media_id)
+        preceding = preceding_episode_count(counts, target_season)
+        if preceding <= 0:
+            return None
+        merged_season = self._merged_season_number(media_id, preceding + target_total)
+        if merged_season <= 0:
+            return None
+
+        def mapper(episode: int) -> Tuple[int, int]:
+            return map_merged_episode(
+                merged_season,
+                episode,
+                target_season=target_season,
+                preceding=preceding,
+                target_total=target_total,
+                merged_season=merged_season,
+            )
+
+        def remap(candidate: Dict[str, Any]) -> Dict[str, Any]:
+            season = safe_int(candidate.get("season"), 0)
+            episode = safe_int(candidate.get("episode"), 0)
+            new_season, new_episode = map_merged_episode(
+                season,
+                episode,
+                target_season=target_season,
+                preceding=preceding,
+                target_total=target_total,
+                merged_season=merged_season,
+            )
+            if new_season == season and new_episode == episode:
+                return candidate
+            updated = dict(candidate)
+            updated["season"] = new_season
+            updated["episode"] = new_episode
+            if isinstance(candidate.get("episodes"), list) and candidate["episodes"]:
+                updated["episodes"] = self._remap_episodes(candidate["episodes"], mapper)
+            updated["season_remapped"] = True
+            return updated
+
+        return remap
+
+    def _merged_season_number(self, tmdbid: str, expected_total: int) -> int:
+        """找到能容纳全部分季集数的 TMDB 合并季（番剧被合并时的那一季）。"""
+        show = self._merged_season_cache.get(tmdbid)
+        if not isinstance(show, dict):
+            show = self._tmdb_json(f"/3/tv/{tmdbid}") or {}
+            self._merged_season_cache[tmdbid] = show
+        best = 0
+        for entry in show.get("seasons") or []:
+            if not isinstance(entry, dict):
+                continue
+            number = safe_int(entry.get("season_number"), 0)
+            count = safe_int(entry.get("episode_count"), 0)
+            if number > 0 and count >= expected_total and (not best or number < best):
+                best = number
+        return best
+
+    @staticmethod
     def _aired_progress(payload: Dict[str, Any]) -> Tuple[int, int]:
         """返回一季里 (已播最大集号, 已播集数)。"""
         return aired_max_and_count(
@@ -5177,7 +5321,9 @@ class SubscribePlus(_PluginBase):
                 media_id=identity,
                 mtype=MediaType.TV,
                 area="title",
-                season=item.season,
+                # 不按季过滤：番剧被 TMDB 合并成一季时，片源按合并季的绝对集号发种
+                # （如 S01E53 实际是 S03E05），按季过滤会在搜索层就把它们丢掉。
+                season=None,
                 sites=site_ids or None,
                 cache_local=False,
             )
@@ -5409,5 +5555,5 @@ class SubscribePlus(_PluginBase):
 
     def _ensure_diagnoser(self) -> TorrentDiagnoser:
         if not self._diagnoser:
-            self._diagnoser = TorrentDiagnoser(self._search_torrents)
+            self._diagnoser = TorrentDiagnoser(self._search_torrents, remap_factory=self._candidate_remap_factory)
         return self._diagnoser

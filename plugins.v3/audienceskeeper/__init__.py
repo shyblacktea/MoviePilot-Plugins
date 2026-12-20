@@ -16,6 +16,80 @@ from app.sdk.events import Event, eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
+try:  # 旧宿主没有结构化通知 SDK 时回退为纯文本发送
+    from app.sdk.notification import (
+        NotificationBlock,
+        NotificationContent,
+        NotificationField,
+        PluginNotificationSample,
+        PluginNotificationType,
+    )
+    _RICH_AVAILABLE = True
+except Exception:  # pragma: no cover - 旧宿主兼容
+    NotificationBlock = NotificationContent = NotificationField = None
+    PluginNotificationSample = PluginNotificationType = None
+    _RICH_AVAILABLE = False
+
+NOTICE_CF_REFRESH = "cf_refresh"
+_FIELD_LINE_RE = re.compile(r"^([^：:\n]{1,12})[：:]\s*(.+)$")
+_PLUGIN_SOURCE = "来源：人人人守护者"
+
+
+def build_notification_content(title: str, text: Optional[str] = None) -> Any:
+    """把「标签：值」行转为字段表格，其余说明放入段落。
+
+    :param title: 通知标题
+    :param text: 通知正文，支持多行「标签：值」
+    :return: ``NotificationContent``；旧宿主返回 None
+    """
+    if not _RICH_AVAILABLE:
+        return None
+    short_fields: list = []
+    full_fields: list = []
+    paragraphs: list = []
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        match = _FIELD_LINE_RE.match(line)
+        if match:
+            label, value = match.group(1).strip(), match.group(2).strip()
+            field = NotificationField(
+                label=label,
+                value=value,
+                full_width=label in {"详情", "说明"} or len(value) > 24,
+            )
+            (full_fields if field.full_width else short_fields).append(field)
+        else:
+            paragraphs.append(line)
+    blocks = [NotificationBlock(text="\n".join(paragraphs))] if paragraphs else []
+    return NotificationContent(
+        title=str(title or ""),
+        fields=short_fields + full_fields,
+        blocks=blocks,
+        footer=_PLUGIN_SOURCE,
+    )
+
+
+def build_notification_types() -> list:
+    """声明 CF 盾刷新通知类型与预览样本，供宿主通知模板设置页展示。"""
+    if not _RICH_AVAILABLE:
+        return []
+    sample_text = "状态：✅ 成功\n详情：已通过 Cloudflare 挑战并更新 Cookie。\n时间：2026-12-20 10:00:00"
+    return [
+        PluginNotificationType(
+            type=NOTICE_CF_REFRESH,
+            name="CF 盾刷新结果",
+            description="过盾成功、失败或手动刷新时发送的通知。",
+            sample=PluginNotificationSample(
+                title="🛡️ 人人人 CF 盾更新成功",
+                text=sample_text,
+                content=build_notification_content("🛡️ 人人人 CF 盾更新成功", sample_text),
+                variables={},
+            ),
+        ),
+    ]
+
 
 class AudiencesKeeper(_PluginBase):
     """
@@ -28,7 +102,7 @@ class AudiencesKeeper(_PluginBase):
     plugin_name = "人人人守护者"
     plugin_desc = "人人人自动模拟过 CF 盾、更新 Cookie 并洗白搜索防刷计数。"
     plugin_icon = "https://raw.githubusercontent.com/shyblacktea/MoviePilot-Plugins/main/icons/cloudflare.jpg"
-    plugin_version = "0.0.14"
+    plugin_version = "0.0.15"
     plugin_author = "shyblacktea"
     author_url = "https://github.com/shyblacktea"
     plugin_config_prefix = "audienceskeeper_"
@@ -957,15 +1031,22 @@ class AudiencesKeeper(_PluginBase):
         发送通知；buttons 传按钮矩阵，kwargs 可带 original_message_id 等用于原地编辑。
         """
         try:
+            content = build_notification_content(title, text)
+            rich_kwargs = {"rich_content": content, "notice_type": NOTICE_CF_REFRESH} if content is not None else {}
             self.post_message(
                 mtype=NotificationType.Plugin,
                 title=title,
                 text=text,
                 buttons=buttons,
+                **rich_kwargs,
                 **kwargs,
             )
         except Exception as e:
             logger.warning(f"【人人人守护者】发送通知异常: {e}")
+
+    def get_notification_types(self) -> list:
+        """声明 CF 盾刷新通知类型，供宿主通知模板设置页展示与预览。"""
+        return build_notification_types()
 
     def get_form(self) -> tuple[list[dict], dict[str, Any]]:
         """

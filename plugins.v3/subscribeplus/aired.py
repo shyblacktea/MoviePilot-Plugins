@@ -41,3 +41,34 @@ def ceiling_from_merged_season(aired_count: int, preceding: int) -> Optional[int
     if aired_count <= preceding:
         return 0
     return aired_count - preceding
+
+
+def map_merged_episode(
+    candidate_season: int,
+    episode: int,
+    *,
+    target_season: int,
+    preceding: int,
+    target_total: int,
+    merged_season: int,
+) -> Tuple[int, int]:
+    """把「合并季」的绝对集号映射成分季集号，不适用时原样返回。
+
+    药屋少女这类番剧在 TMDB 上是一整季（S01 共 60 集），分季靠 CureTMDb 修正：
+    种子里写的 S01E53 实际是 S03E05（前置 48 集）。候选识别只按正则读 S01E53 时，
+    会被判成「不是本季」而整条丢掉，这里按同一分季口径换算回来。
+    """
+    if not episode or target_total <= 0 or preceding <= 0 or merged_season <= 0:
+        return candidate_season, episode
+    # 案一：识别结果还停在合并季（S01E53）。
+    if candidate_season == merged_season:
+        relative = episode - preceding
+        if 1 <= relative <= target_total:
+            return target_season, relative
+        return candidate_season, episode
+    # 案二：季号已被分季修正成目标季，但集号仍是合并季的绝对集号（S03E53）。
+    if candidate_season == target_season and episode > target_total:
+        relative = episode - preceding
+        if 1 <= relative <= target_total:
+            return target_season, relative
+    return candidate_season, episode
